@@ -141,7 +141,7 @@
 "use client";
 
 import { IoCashOutline } from "react-icons/io5";
-import { FaWallet } from "react-icons/fa";
+import { FaWallet, FaCreditCard } from "react-icons/fa";
 
 export const PaymentCard = ({
   totalPrice,
@@ -162,6 +162,12 @@ export const PaymentCard = ({
       id: "paymentCash",
       value: "cash",
       icon: <IoCashOutline className="h-4 w-4 text-green-600" />,
+    },
+    {
+      title: "Card",
+      id: "paymentCard",
+      value: "card",
+      icon: <FaCreditCard className="h-4 w-4 text-purple-500" />,
     },
   ];
 

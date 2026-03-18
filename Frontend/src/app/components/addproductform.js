@@ -40,16 +40,16 @@ export default function AddProductForm({ onProductAdded }) {
     fetchMenu();
   }, []);
 
+  const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:5000";
+
   const fetchMenu = async () => {
     try {
-      const res = await fetch("/items.json");
-      const jsonData = await res.json();
-      
-      // Convert the data object into an array of items
-      const items = Object.values(jsonData.data || {});
-      setAddedItems(Array.isArray(items) ? items : []);
+      const res = await fetch(`${API_BASE}/menu/all`);
+      const data = await res.json();
+      const items = Array.isArray(data) ? data.map(item => ({ ...item, id: item._id || item.id })) : [];
+      setAddedItems(items);
     } catch (err) {
-      console.error("❌ Failed to fetch items:", err);
+      console.error("Failed to fetch items:", err);
       setAddedItems([]);
     }
   };
@@ -82,8 +82,11 @@ export default function AddProductForm({ onProductAdded }) {
         product.id = editItem.id;
       }
 
-      // Send to API to handle saving to items.json
-      const response = await fetch('/api/products', {
+      // Send to backend API
+      const url = editItem
+        ? `${API_BASE}/menu/update/${editItem.id}`
+        : `${API_BASE}/menu/add`;
+      const response = await fetch(url, {
         method: editItem ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -126,7 +129,7 @@ export default function AddProductForm({ onProductAdded }) {
     if (!confirm("Delete this product?")) return;
     
     try {
-      const response = await fetch(`/api/products?id=${id}`, {
+      const response = await fetch(`${API_BASE}/menu/delete/${id}`, {
         method: 'DELETE',
       });
       

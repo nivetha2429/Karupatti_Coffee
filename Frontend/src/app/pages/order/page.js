@@ -535,21 +535,32 @@ function Order() {
 
   const fetchedRef = useRef(false);
 
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:5000";
+
 const fetchItems = async () => {
   if (fetchedRef.current) return;
   fetchedRef.current = true;
   try {
-    const res = await fetch("/items.json");
-    const json = await res.json();
+    // Try fetching from backend API first, fallback to local items.json
+    let items = [];
+    try {
+      const res = await fetch(`${API_BASE}/menu/all`);
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        items = data;
+      }
+    } catch {
+      // Fallback to local file
+      const res = await fetch("/items.json");
+      const json = await res.json();
+      const itemsObject = json.data || json;
+      items = Array.isArray(itemsObject) ? itemsObject : Object.values(itemsObject);
+    }
 
-    const itemsObject = json.data;
-    const items = Object.values(itemsObject); // Convert object to array
-
-    console.log("✅ MENU FETCHED FROM LOCAL FILE:", items);
-
-    if (Array.isArray(items)) {
+    if (Array.isArray(items) && items.length > 0) {
       const initialized = items.map(item => ({
         ...item,
+        id: item._id || item.id,
         amount: 0,
         notes: "",
       }));
@@ -557,10 +568,10 @@ const fetchItems = async () => {
       setItemsOrder(initialized);
       setMenuLoaded(true);
     } else {
-      console.error("❌ Local file response is not an array:", items);
+      console.error("Menu response is not an array or is empty:", items);
     }
   } catch (err) {
-    console.error("❌ Failed to load items.json:", err);
+    console.error("Failed to load menu:", err);
   } finally {
     setIsLoading(false);
   }

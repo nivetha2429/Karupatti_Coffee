@@ -125,7 +125,7 @@ export default function Home() {
     setLoading(true);
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_BASE || ""}/admin/verify-password`,
+        `${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:5000"}/admin/verify-password`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },

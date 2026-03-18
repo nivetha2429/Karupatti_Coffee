@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Header from "./header";
 import DailyExpenseTracker from "./DailyExpenseTracker";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:4000";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:5000";
 
 export default function DailyReport({ onBack = () => {}, allMenuItems = [], setCurrentPage }) {
   const [selectedDate, setSelectedDate] = useState("");
