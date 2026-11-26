@@ -1,43 +1,45 @@
-const admin = require("firebase-admin");
-const { firebaseInitialized } = require("../config/firebase");
+const jwt = require("jsonwebtoken");
+const { JWT_SECRET } = require("../config/jwt");
 
-// Verify Firebase ID token (skips if Firebase not configured)
-async function verifyToken(req, res, next) {
-  if (!firebaseInitialized) {
-    // Firebase not configured — allow all requests (dev mode)
-    return next();
-  }
-
+// Verify JWT from "Bearer <token>" header, attach decoded user to req.user
+function verifyToken(req, res, next) {
   const authHeader = req.headers.authorization;
+
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "No token provided" });
+    return res.status(401).json({ success: false, error: "No token provided" });
   }
 
   const token = authHeader.split("Bearer ")[1];
+
   try {
-    const decoded = await admin.auth().verifyIdToken(token);
+    const decoded = jwt.verify(token, JWT_SECRET);
     req.user = decoded;
     next();
   } catch (err) {
-    console.error("Token verification failed:", err.message);
-    return res.status(401).json({ error: "Invalid or expired token" });
+    if (err.name === "TokenExpiredError") {
+      return res.status(401).json({ success: false, error: "Token has expired" });
+    }
+    if (err.name === "JsonWebTokenError") {
+      return res.status(401).json({ success: false, error: "Invalid token" });
+    }
+    return res.status(401).json({ success: false, error: "Authentication failed" });
   }
 }
 
-// Optional auth - attaches user if token exists, continues anyway
-async function optionalAuth(req, res, next) {
-  if (!firebaseInitialized) return next();
-
+// Optional auth: try to verify but continue even if no token
+function optionalAuth(req, res, next) {
   const authHeader = req.headers.authorization;
+
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.split("Bearer ")[1];
     try {
-      const decoded = await admin.auth().verifyIdToken(token);
+      const decoded = jwt.verify(token, JWT_SECRET);
       req.user = decoded;
     } catch (err) {
-      // Token invalid, continue without user
+      // Token invalid — continue without user
     }
   }
+
   next();
 }
 

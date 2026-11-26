@@ -15,4 +15,7 @@ const voucherSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Indexes for query performance (code already has unique:true on field)
+voucherSchema.index({ expiresAt: 1 });
+
 module.exports = mongoose.model("Voucher", voucherSchema);

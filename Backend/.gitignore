@@ -1,3 +1,6 @@
 .env
-Backend/serviceAccountKey.json
+serviceAccountKey.json
 node_modules/
+*.log
+.DS_Store
+coverage/

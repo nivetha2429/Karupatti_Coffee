@@ -1,23 +1,47 @@
 # Dependencies
 node_modules/
 
-# Environment variables
+# Next.js build
+.next/
+out/
+
+# Environment files
 .env
 .env.local
-.env.*.local
+.env.production
+.env*.local
+Backend/.env
 
-# Firebase
-Backend/serviceAccountKey.json
+# Secrets
 **/serviceAccountKey.json
 
-# Next.js
-Frontend/.next/
-Frontend/out/
-
-# OS
+# OS files
 .DS_Store
+._*
 Thumbs.db
+
+# Logs
+*.log
+*.pid
 
 # IDE
 .vscode/
 .idea/
+
+# PWA generated
+public/sw.js
+public/sw.js.map
+public/workbox-*.js
+public/workbox-*.js.map
+
+# Debug
+npm-debug.log*
+
+# Claude
+.claude/
+
+# Coverage
+coverage/
+
+# Database backups (contain all shop data)
+backups/

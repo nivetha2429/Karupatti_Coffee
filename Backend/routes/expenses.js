@@ -2,26 +2,40 @@ const express = require("express");
 const router = express.Router();
 const Expense = require("../models/Expense");
 const { verifyToken } = require("../middleware/auth");
+const roleCheck = require("../middleware/roleCheck");
+const asyncHandler = require("../middleware/asyncHandler");
+const { logAudit } = require("../config/audit");
 
-// GET /api/expenses — list expenses (auth required)
-router.get("/", verifyToken, async (req, res) => {
-  try {
-    const { date, type } = req.query;
+// GET /api/expenses — list expenses with pagination (auth required)
+router.get(
+  "/",
+  verifyToken,
+  asyncHandler(async (req, res) => {
+    const { date, type, page = 1, limit = 100 } = req.query;
     const filter = {};
-    if (date) filter.date = date;
-    if (type) filter.type = type;
+    if (date) filter.date = String(date);
+    if (type) filter.type = String(type);
 
-    const expenses = await Expense.find(filter).sort({ createdAt: -1 });
-    res.json(expenses);
-  } catch (err) {
-    res.status(500).json({ error: "Failed to fetch expenses" });
-  }
-});
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.min(Math.max(1, Number(limit)), 500);
+
+    const [expenses, total] = await Promise.all([
+      Expense.find(filter).sort({ createdAt: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum),
+      Expense.countDocuments(filter),
+    ]);
+
+    res.json({ success: true, data: { expenses, total, page: pageNum, pages: Math.ceil(total / limitNum) } });
+  })
+);
 
 // GET /api/expenses/today — today's expenses (auth required)
-router.get("/today", verifyToken, async (req, res) => {
-  try {
-    const today = new Date().toISOString().split("T")[0];
+router.get(
+  "/today",
+  verifyToken,
+  asyncHandler(async (req, res) => {
+    const now = new Date();
+    const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
+    const today = ist.toISOString().split("T")[0];
     const expenses = await Expense.find({ date: today });
 
     const totalIn = expenses
@@ -31,59 +45,82 @@ router.get("/today", verifyToken, async (req, res) => {
       .filter((e) => e.type === "out")
       .reduce((sum, e) => sum + e.amount, 0);
 
-    res.json({ date: today, expenses, totalIn, totalOut, balance: totalIn - totalOut });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to fetch today's expenses" });
-  }
-});
+    res.json({ success: true, data: { date: today, expenses, totalIn, totalOut, balance: totalIn - totalOut } });
+  })
+);
 
 // POST /api/expenses — add expense (auth required)
-router.post("/", verifyToken, async (req, res) => {
-  try {
+router.post(
+  "/",
+  verifyToken,
+  asyncHandler(async (req, res) => {
     const { category, amount, notes, type, method, date } = req.body;
-    if (!category || !amount || !date) {
-      return res.status(400).json({ error: "Missing required fields: category, amount, date" });
+    if (!category || amount === undefined || !date) {
+      return res.status(400).json({ success: false, error: "Missing required fields: category, amount, date" });
+    }
+
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount < 0) {
+      return res.status(400).json({ success: false, error: "Amount must be a valid non-negative number" });
     }
 
     const expense = await Expense.create({
       category,
-      amount: parseFloat(amount),
+      amount: parsedAmount,
       notes: notes || "",
       type: (type || "out").toLowerCase(),
       method: method || "Cash",
       date,
     });
 
-    res.status(201).json({ success: true, expense });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to add expense" });
-  }
-});
+    await logAudit({ action: "create", entity: "Expense", entityId: expense._id, user: req.user, details: { category, amount: parsedAmount } });
+
+    res.status(201).json({ success: true, data: expense });
+  })
+);
 
 // PUT /api/expenses/:id — update expense (auth required)
-router.put("/:id", verifyToken, async (req, res) => {
-  try {
-    const { type, ...rest } = req.body;
-    const updateData = { ...rest };
-    if (type) updateData.type = type.toLowerCase();
+router.put(
+  "/:id",
+  verifyToken,
+  asyncHandler(async (req, res) => {
+    const { category, amount, notes, type, method, date } = req.body;
+    const update = {};
+    if (category !== undefined) update.category = category;
+    if (amount !== undefined) {
+      const parsedAmount = parseFloat(amount);
+      if (isNaN(parsedAmount) || parsedAmount < 0) {
+        return res.status(400).json({ success: false, error: "Amount must be a valid non-negative number" });
+      }
+      update.amount = parsedAmount;
+    }
+    if (notes !== undefined) update.notes = notes;
+    if (type !== undefined) update.type = type.toLowerCase();
+    if (method !== undefined) update.method = method;
+    if (date !== undefined) update.date = date;
 
-    const expense = await Expense.findByIdAndUpdate(req.params.id, updateData, { new: true });
-    if (!expense) return res.status(404).json({ error: "Expense not found" });
-    res.json({ success: true, expense });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to update expense" });
-  }
-});
+    const expense = await Expense.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true });
+    if (!expense) return res.status(404).json({ success: false, error: "Expense not found" });
 
-// DELETE /api/expenses/:id — delete expense (auth required)
-router.delete("/:id", verifyToken, async (req, res) => {
-  try {
+    await logAudit({ action: "update", entity: "Expense", entityId: expense._id, user: req.user });
+
+    res.json({ success: true, data: expense });
+  })
+);
+
+// DELETE /api/expenses/:id — delete expense (admin/manager only)
+router.delete(
+  "/:id",
+  verifyToken,
+  roleCheck("admin", "manager"),
+  asyncHandler(async (req, res) => {
     const expense = await Expense.findByIdAndDelete(req.params.id);
-    if (!expense) return res.status(404).json({ error: "Expense not found" });
-    res.json({ success: true, deleted: true });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to delete expense" });
-  }
-});
+    if (!expense) return res.status(404).json({ success: false, error: "Expense not found" });
+
+    await logAudit({ action: "delete", entity: "Expense", entityId: req.params.id, user: req.user });
+
+    res.json({ success: true, message: "Expense deleted" });
+  })
+);
 
 module.exports = router;

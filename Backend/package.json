@@ -6,29 +6,30 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "build": "echo 'No build step needed for backend'",
-    "seed": "node -r dotenv/config scripts/seed.js"
+    "seed": "node -r dotenv/config scripts/seed.js",
+    "migrate-images": "node scripts/migrate-images-to-mongo.js",
+    "check-storage": "node scripts/check-storage.js",
+    "backup": "node scripts/backup-db.js",
+    "restore": "node scripts/restore-db.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "EndlessScript",
   "license": "ISC",
-  "description": "",
+  "description": "Karupatti Coffee POS Backend — Developed by EndlessScript",
   "dependencies": {
-    "@imagekit/next": "^2.1.2",
-    "body-parser": "^2.2.0",
+    "bcryptjs": "^3.0.3",
     "compression": "^1.8.1",
     "cors": "^2.8.5",
     "dotenv": "^17.2.0",
-    "escpos": "^3.0.0-alpha.6",
-    "escpos-usb": "^3.0.0-alpha.4",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
+    "express-mongo-sanitize": "^2.2.0",
     "express-rate-limit": "^8.3.1",
-    "firebase-admin": "^13.4.0",
     "helmet": "^8.1.0",
-    "imagekit": "^6.0.0",
-    "imagekitio-react": "^4.3.0",
+    "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.3.1",
     "morgan": "^1.10.1",
-    "multer": "^2.0.2"
+    "socket.io": "^4.8.3"
   },
   "devDependencies": {
     "nodemon": "^3.1.10"
