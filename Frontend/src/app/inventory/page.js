@@ -415,6 +415,26 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
   const [search, setSearch] = useState("");
   const [fCat, setFCat] = useState("");
   const [fBrand, setFBrand] = useState("");
+  // Brand filter: with a category picked, its own brands come first, then a line, then the rest
+  const brandOptions = useMemo(() => {
+    const all = [];
+    const add = (list, b) => { const t = String(b || "").trim(); if (t && !list.some((x) => x.toLowerCase() === t.toLowerCase())) list.push(t); };
+    brands.forEach((b) => add(all, b));
+    products.forEach((p) => add(all, p.brand));
+    const sort = (a) => a.sort((x, y) => x.localeCompare(y));
+    if (!fCat) return sort(all).map((b) => ({ value: b, label: b }));
+    const counts = {};
+    products.filter((p) => String(p.type) === String(fCat)).forEach((p) => {
+      const k = String(p.brand || "").trim().toLowerCase(); if (k) counts[k] = (counts[k] || 0) + 1;
+    });
+    const mine = sort(all.filter((b) => counts[b.toLowerCase()]));
+    const rest = sort(all.filter((b) => !counts[b.toLowerCase()]));
+    return [
+      ...mine.map((b) => ({ value: b, label: `${b} (${counts[b.toLowerCase()]})` })),
+      ...(mine.length && rest.length ? [{ value: "__sep", label: "──────── other brands ────────", disabled: true }] : []),
+      ...rest.map((b) => ({ value: b, label: b })),
+    ];
+  }, [brands, products, fCat]);
   const [fStock, setFStock] = useState("");
   const [fAvail, setFAvail] = useState("");
   const [fPhoto, setFPhoto] = useState("");
@@ -485,11 +505,35 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
 
   const catName = (t) => categories[Number(t) - 1] || `Category ${t}`;
 
+  // Same name (spaces / case ignored) in the same category = duplicate copies
+  const dupKey = (p) => `${Number(p.type)}|${String(p.name || "").toLowerCase().replace(/\s+/g, " ").trim()}`;
+  const dupGroups = useMemo(() => {
+    const g = new Map();
+    products.forEach((p) => { const k = dupKey(p); g.set(k, [...(g.get(k) || []), p]); });
+    return g;
+  }, [products]);
+  const dupCount = (p) => dupGroups.get(dupKey(p))?.length || 1;
+  const dupTotal = useMemo(() => [...dupGroups.values()].filter((l) => l.length > 1).reduce((n, l) => n + l.length - 1, 0), [dupGroups]);
+  // Tick every copy except the best one per name (has code → photo → price → oldest)
+  const selectExtraCopies = () => {
+    const score = (p) => ((p.sku || "").trim() ? 4 : 0) + (p.imageUrl ? 2 : 0) + (Number(p.price) > 0 ? 1 : 0);
+    const extra = [];
+    for (const list of dupGroups.values()) {
+      if (list.length < 2) continue;
+      const keep = [...list].sort((a, b) => score(b) - score(a) || String(a.createdAt || a.id).localeCompare(String(b.createdAt || b.id)))[0];
+      list.forEach((p) => { if (p !== keep) extra.push(p.id); });
+    }
+    setSelected(new Set(extra));
+    setBulk({ action: "delete", value: "" });
+    flash(`${extra.length} extra cop${extra.length === 1 ? "y" : "ies"} ticked — the one with code / photo is kept. Press Apply to delete.`);
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
+    const list = products.filter((p) => {
+      if (fPhoto === "dup" && dupCount(p) < 2) return false;
       if (fCat && String(p.type) !== String(fCat)) return false;
-      if (fBrand && (p.brand || "") !== fBrand) return false;
+      if (fBrand && (p.brand || "").trim().toLowerCase() !== fBrand.trim().toLowerCase()) return false;
       if (fAvail === "yes" && p.isAvailable === false) return false;
       if (fAvail === "no" && p.isAvailable !== false) return false;
       if (fPhoto === "yes" && !p.imageUrl) return false;
@@ -505,7 +549,8 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
       }
       return true;
     });
-  }, [products, search, fCat, fBrand, fStock, fAvail, fPhoto, categories, shopLimit]);
+    return fPhoto === "dup" ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list;
+  }, [products, search, fCat, fBrand, fStock, fAvail, fPhoto, categories, shopLimit, dupGroups]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allShownSelected = filtered.length > 0 && filtered.every((p) => selected.has(p.id));
   const toggleAll = () => {
@@ -630,7 +675,7 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
           <Select value={fCat} onChange={setFCat} label="All categories"
             options={categories.map((c, i) => ({ value: String(i + 1), label: c }))} />
           <Select value={fBrand} onChange={setFBrand} label="All brands"
-            options={brands.map((b) => ({ value: b, label: b }))} />
+            options={brandOptions} />
           <Select value={fStock} onChange={setFStock} label="Any stock"
             options={[
               { value: "tracked", label: "Stock tracked" },
@@ -645,6 +690,7 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
               { value: "yes", label: "With photo" },
               { value: "no", label: "No photo" },
               { value: "nocode", label: "No product code" },
+              { value: "dup", label: `Duplicates${dupTotal ? ` (${dupTotal} extra)` : ""}` },
             ]} />
         </div>
 
@@ -690,6 +736,12 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
                 {imgJob?.running ? `Photos ${imgJob.done || 0}/${imgJob.total || "…"}` : "Auto photos"}
               </button>
             </>
+          )}
+          {canManage && fPhoto === "dup" && dupTotal > 0 && (
+            <button onClick={selectExtraCopies}
+              className="h-11 px-3.5 rounded-lg border-2 border-red-200 bg-red-50 text-red-700 font-bold text-sm hover:bg-red-100">
+              Tick extra copies ({dupTotal})
+            </button>
           )}
           <span className="ml-auto text-sm text-gray-500 tnum">
             {filtered.length} of {products.length}
@@ -808,7 +860,12 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
                         </td>
                       )}
                       <td className="p-3">
-                        <p className="font-bold text-[14px] text-gray-900">{p.name}</p>
+                        <p className="font-bold text-[14px] text-gray-900">
+                          {p.name}
+                          {dupCount(p) > 1 && (
+                            <span className="ml-1.5 align-middle px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[11px] font-bold">×{dupCount(p)} same</span>
+                          )}
+                        </p>
                         <p className="text-[12px] text-gray-400 tnum">
                           {p.sku || "no SKU"}{p.barcode ? ` · ${p.barcode}` : ""} · {p.unit || "pcs"}
                           {p.variants?.length > 0 && ` · ${p.variants.length} variants`}
@@ -906,6 +963,9 @@ function ProductsTab({ products, categories, brands, shopLimit, canManage, loadi
           initial={editing}
           categories={categories}
           brands={brands}
+          products={products}
+          canManage={canManage}
+          onProductsChanged={onChanged}
           onClose={() => setEditing(null)}
           onSaved={async (msg) => { setEditing(null); flash(msg); await onChanged(); }}
           setError={setError}
@@ -923,7 +983,7 @@ function Select({ value, onChange, label, options }) {
       className="h-11 px-3 border-2 border-gray-200 rounded-lg text-sm font-semibold text-gray-700 bg-white focus:border-coffee outline-none"
     >
       <option value="">{label}</option>
-      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
     </select>
   );
 }
@@ -931,7 +991,7 @@ function Select({ value, onChange, label, options }) {
 // ===========================================================================
 // PRODUCT FORM — every field, in one place
 // ===========================================================================
-function ProductForm({ initial, categories, brands, onClose, onSaved, setError }) {
+function ProductForm({ initial, categories, brands, products = [], canManage, onProductsChanged, onClose, onSaved, setError }) {
   const isEdit = Boolean(initial.id);
   const [f, setF] = useState(() => ({
     ...EMPTY_PRODUCT,
@@ -960,6 +1020,21 @@ function ProductForm({ initial, categories, brands, onClose, onSaved, setError }
   const set = (k, v) => { setF((p) => ({ ...p, [k]: v })); setFieldErr((p) => ({ ...p, [k]: undefined })); };
 
   const m = margin(f.price, f.purchaseRate);
+
+  // Subs of the chosen category: from its products + subs saved with no products yet
+  const [savedSubs, setSavedSubs] = useState({});
+  const loadSavedSubs = useCallback(() => {
+    productsAPI.subs.list().then((r) => setSavedSubs(r?.subs || r?.data?.subs || {})).catch(() => {});
+  }, []);
+  useEffect(() => { loadSavedSubs(); }, [loadSavedSubs, products]);
+  const catName = f.type ? categories[Number(f.type) - 1] : "";
+  const catSubs = useMemo(() => {
+    const out = [];
+    const add = (b) => { const t = String(b || "").trim(); if (t && !out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t); };
+    (savedSubs[catName] || []).forEach((x) => add(x.name || x));
+    products.filter((p) => Number(p.type) === Number(f.type)).forEach((p) => add(p.brand));
+    return out.sort((a, b) => a.localeCompare(b));
+  }, [savedSubs, catName, products, f.type]);
 
   const validate = () => {
     const e = {};
@@ -1033,11 +1108,8 @@ function ProductForm({ initial, categories, brands, onClose, onSaved, setError }
   const inputCls = (bad) => `w-full ${baseInput(bad)}`;
 
   return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center sm:p-4" onClick={onClose}>
-      <div
-        className="bg-white w-full sm:w-[720px] rounded-t-2xl sm:rounded-2xl max-h-[94dvh] flex flex-col overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-50 bg-gray-100">
+      <div className="h-[100dvh] w-full flex flex-col overflow-hidden">
         <div className="flex-shrink-0 bg-coffee-dark text-cream px-4 py-3 flex items-center justify-between">
           <h2 className="text-lg font-bold">{isEdit ? "Edit product" : "Add product"}</h2>
           <button onClick={onClose} className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-white/10">
@@ -1045,7 +1117,8 @@ function ProductForm({ initial, categories, brands, onClose, onSaved, setError }
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0">
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+        <div className="lg:w-[600px] lg:flex-shrink-0 lg:overflow-y-auto bg-white p-4 space-y-5 lg:border-r-2 border-gray-200">
           {/* Basics */}
           <Section title="Basics">
             <Field label="Product name" required error={fieldErr.name} className="sm:col-span-2">
@@ -1058,10 +1131,12 @@ function ProductForm({ initial, categories, brands, onClose, onSaved, setError }
                 {categories.map((c, i) => <option key={c} value={i + 1}>{c}</option>)}
               </select>
             </Field>
-            <Field label="Brand" hint="Optional — typing a new one adds it to the list">
-              <input list="brand-list" value={f.brand} onChange={(e) => set("brand", e.target.value)}
-                placeholder="e.g. Amul" className={inputCls(false)} />
-              <datalist id="brand-list">{brands.map((b) => <option key={b} value={b} />)}</datalist>
+            <Field label="Sub / brand" hint={f.type ? "Pick a sub of this category, or type a new one" : "Pick a category first"}>
+              <input list="sub-list" value={f.brand} onChange={(e) => set("brand", e.target.value)}
+                placeholder={f.type ? "e.g. 120ml / Coca-Cola" : "—"} className={inputCls(false)} />
+              <datalist id="sub-list">
+                {[...new Set([...catSubs, ...brands])].map((b) => <option key={b} value={b} />)}
+              </datalist>
             </Field>
           </Section>
 
@@ -1207,16 +1282,172 @@ function ProductForm({ initial, categories, brands, onClose, onSaved, setError }
           </Section>
         </div>
 
-        <div className="flex-shrink-0 border-t-2 border-gray-200 p-3 flex gap-2">
+        <div className="flex-1 min-w-0 lg:overflow-y-auto p-4">
+          <CategoryBrowser
+            categories={categories}
+            products={products}
+            typeNum={Number(f.type) || 0}
+            subs={catSubs}
+            sub={f.brand}
+            onPickSub={(v) => set("brand", v)}
+            currentId={initial.id}
+            canManage={canManage}
+            onMoved={async () => { await onProductsChanged?.(); loadSavedSubs(); }}
+            setError={setError}
+          />
+        </div>
+        </div>
+
+        <div className="flex-shrink-0 border-t-2 border-gray-200 bg-white p-3 flex gap-2">
           <button onClick={onClose} disabled={saving}
             className="w-[120px] h-12 rounded-xl border-2 border-gray-200 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40">
             Cancel
           </button>
           <button onClick={save} disabled={saving}
-            className="flex-1 h-12 rounded-xl bg-coffee hover:bg-coffee-dark text-white font-extrabold transition disabled:opacity-50 flex items-center justify-center gap-2">
+            className="flex-1 lg:flex-none lg:w-[460px] h-12 rounded-xl bg-coffee hover:bg-coffee-dark text-white font-extrabold transition disabled:opacity-50 flex items-center justify-center gap-2">
             {saving && <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />}
             {isEdit ? "Save changes" : "Add product"}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+// ===========================================================================
+// Beside the product form: the chosen category's products, by sub, and every
+// other product (any category / sub) that can be moved into it.
+// ===========================================================================
+function CategoryBrowser({ categories, products, typeNum, subs, sub, onPickSub, currentId, canManage, onMoved, setError }) {
+  const [view, setView] = useState(null);       // null = All, "" = No sub, name = sub
+  const [picked, setPicked] = useState(() => new Set());
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  const cat = typeNum ? categories[typeNum - 1] : "";
+  const lc = (t) => String(t || "").trim().toLowerCase();
+
+  // Follow the Sub box: a known sub → show it; empty → All
+  useEffect(() => {
+    const hit = subs.find((x) => lc(x) === lc(sub));
+    setView((v) => (hit ? hit : v === "" && !lc(sub) ? "" : null));
+  }, [sub, subs, typeNum]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPicked(new Set()); }, [view, typeNum]);
+
+  if (!cat) {
+    return (
+      <div className="h-full min-h-[200px] flex items-center justify-center rounded-xl border-2 border-dashed border-gray-300 text-gray-400 text-sm font-semibold p-6 text-center">
+        Pick a category on the left — its products and subs show here.
+      </div>
+    );
+  }
+
+  const idOf = (p) => p._id || p.id;
+  const subName = (p) => subs.find((x) => lc(x) === lc(p.brand)) || String(p.brand || "").trim();
+  const inCat = products.filter((p) => Number(p.type) === typeNum).sort((a, b) => a.name.localeCompare(b.name));
+  const inView = (p) => Number(p.type) === typeNum && (view === null || lc(p.brand) === lc(view));
+  const shown = inCat.filter(inView);
+  const qq = lc(q);
+  const others = products
+    .filter((p) => !inView(p))
+    .filter((p) => !qq || lc(p.name).includes(qq) || lc(categories[p.type - 1]).includes(qq) || lc(p.brand).includes(qq))
+    .sort((a, b) => (Number(a.type) === typeNum) - (Number(b.type) === typeNum) || (a.type - b.type) || a.name.localeCompare(b.name));
+  const count = (v) => inCat.filter((p) => (v === "" ? !String(p.brand || "").trim() : lc(p.brand) === lc(v))).length;
+  const target = view === null ? cat : `${cat} › ${view || "No sub"}`;
+
+  const pick = (v) => {
+    setView(v);
+    if (v !== null) onPickSub(v);
+  };
+  const toggle = (id) => setPicked((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const allPicked = others.length > 0 && others.every((p) => picked.has(idOf(p)));
+  const move = async () => {
+    const ids = others.filter((p) => picked.has(idOf(p))).map(idOf);
+    if (!ids.length) return;
+    setBusy(true); setNote(null);
+    try {
+      await productsAPI.subs.assign(ids, view, cat);   // view null → keep their sub, only change category
+      setPicked(new Set());
+      await onMoved();
+      setNote({ ok: true, text: `${ids.length} product${ids.length === 1 ? "" : "s"} moved to ${target}` });
+    } catch (err) {
+      setNote({ ok: false, text: err.message || "Could not move" });
+      setError(err.message);
+    } finally { setBusy(false); }
+  };
+
+  const chip = (active) => `h-9 px-3 rounded-lg border-2 text-sm font-semibold transition ${active ? "bg-coffee border-coffee text-white" : "bg-white border-gray-200 text-gray-800 hover:border-coffee/50"}`;
+  const tag = (text, strong) => (
+    <span className={`inline-block max-w-[160px] truncate px-2 py-0.5 rounded-md text-[12px] font-bold ${strong ? "bg-green-600 text-white" : "bg-gray-100 text-gray-600"}`}>{text}</span>
+  );
+
+  return (
+    <div className="space-y-4">
+      {note && (
+        <div className={`px-3 py-2 rounded-lg text-sm font-bold ${note.ok ? "bg-green-50 text-green-700 border border-green-200" : "bg-red-50 text-red-700 border border-red-200"}`}>
+          {note.ok ? "✓" : "⚠"} {note.text}
+        </div>
+      )}
+
+      <div>
+        <p className="text-[12px] font-bold text-gray-500 uppercase mb-1.5">{cat} — subs</p>
+        <div className="flex flex-wrap gap-1.5">
+          <button onClick={() => pick(null)} className={chip(view === null)}>All · {inCat.length}</button>
+          {subs.map((x) => (
+            <button key={x} onClick={() => pick(x)} className={chip(view !== null && lc(view) === lc(x))}>{x} · {count(x)}</button>
+          ))}
+          {count("") > 0 && <button onClick={() => pick("")} className={chip(view === "")}>No sub · {count("")}</button>}
+        </div>
+        <p className="text-[11px] text-gray-400 mt-1">Clicking a sub also puts it in the Sub box of this product.</p>
+      </div>
+
+      {/* In the chosen category / sub */}
+      <div>
+        <p className="text-[12px] font-bold text-gray-500 uppercase mb-1.5">In {target} ({shown.length})</p>
+        <div className="max-h-[300px] overflow-y-auto rounded-lg border-2 border-coffee/30 bg-white divide-y divide-gray-100">
+          {shown.map((p) => (
+            <div key={idOf(p)} className={`flex items-center gap-2 px-2.5 py-1.5 ${idOf(p) === currentId ? "bg-amber-50" : ""}`}>
+              <span className="flex-1 min-w-0 text-sm font-semibold text-gray-800 truncate">
+                {p.name}{idOf(p) === currentId && <span className="text-amber-600"> (this one)</span>}
+              </span>
+              <span className="text-[12px] text-gray-400 tnum">₹{p.price}</span>
+              <span className="w-[160px] text-right">{subName(p) ? tag(subName(p), true) : <span className="text-[12px] text-gray-300">no sub</span>}</span>
+            </div>
+          ))}
+          {shown.length === 0 && <p className="p-3 text-sm text-gray-400">Nothing here yet — move products in from the list below.</p>}
+        </div>
+      </div>
+
+      {/* Everything else */}
+      <div>
+        <div className="flex flex-wrap items-center gap-2 mb-1.5">
+          {canManage && <input type="checkbox" checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(others.map(idOf)))} title="Tick all shown" className="w-4 h-4 accent-coffee" />}
+          <p className="text-[12px] font-bold text-gray-500 uppercase flex-1">All other products ({others.length}) — tick to move into {target}</p>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name / category / sub…"
+            className="h-9 px-3 border-2 border-gray-200 rounded-lg text-sm focus:border-coffee outline-none bg-white w-56" />
+          {canManage && (
+            <button onClick={move} disabled={busy || !picked.size}
+              className="h-9 px-4 rounded-lg bg-coffee text-white font-extrabold text-sm disabled:opacity-40">
+              {busy ? "Moving…" : `Move${picked.size ? ` ${picked.size}` : ""} here`}
+            </button>
+          )}
+        </div>
+        <div className="max-h-[420px] overflow-y-auto rounded-lg border-2 border-gray-200 bg-white divide-y divide-gray-100">
+          {others.map((p) => {
+            const id = idOf(p);
+            const sameCat = Number(p.type) === typeNum;
+            const where = `${categories[p.type - 1] || "?"}${String(p.brand || "").trim() ? ` › ${String(p.brand).trim()}` : ""}`;
+            return (
+              <label key={id} className={`flex items-center gap-2 px-2.5 py-1.5 ${canManage ? "cursor-pointer" : ""} ${picked.has(id) ? "bg-coffee/10" : ""}`}>
+                {canManage && <input type="checkbox" checked={picked.has(id)} onChange={() => toggle(id)} className="w-4 h-4 accent-coffee flex-shrink-0" />}
+                <span className="flex-1 min-w-0 text-sm font-semibold text-gray-800 truncate">{p.name}</span>
+                <span className="text-[12px] text-gray-400 tnum flex-shrink-0">₹{p.price}</span>
+                <span className="w-[200px] text-right flex-shrink-0">{tag(where, false)}{sameCat && <span className="sr-only"> same category</span>}</span>
+              </label>
+            );
+          })}
+          {others.length === 0 && <p className="p-3 text-sm text-gray-400">No other products{q ? " match" : ""}.</p>}
         </div>
       </div>
     </div>
@@ -1261,6 +1492,23 @@ function CategoriesTab({ categories, products, canManage, onChanged, flash, setE
   const [saving, setSaving] = useState(false);
   const [reassign, setReassign] = useState(null); // { pending: [...], choices: {} }
   const [openCat, setOpenCat] = useState(null);     // category whose subs are open
+  const [merging, setMerging] = useState(null);     // { from, into, sub } — turn a category into a sub of another
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const doMerge = async () => {
+    const { from, into, sub } = merging;
+    if (!into) return;
+    setMergeBusy(true);
+    try {
+      const r = await productsAPI.subs.merge(from, into, sub.trim() || from);
+      setMerging(null);
+      setOpenCat(into);
+      await onChanged();
+      await loadSubs();
+      flash(`${from} is now a sub of ${into} (${r?.moved ?? 0} products moved)`);
+    } catch (err) {
+      setError(err.message);
+    } finally { setMergeBusy(false); }
+  };
   const [subsData, setSubsData] = useState({ subs: {}, others: {} });
   const loadSubs = useCallback(async () => {
     try { setSubsData(await productsAPI.subs.list()); } catch {}
@@ -1398,6 +1646,16 @@ function CategoriesTab({ categories, products, canManage, onChanged, flash, setE
                   {isOpen ? "▼" : "▶"} Subs{subCount ? ` (${subCount})` : ""}
                 </button>
               )}
+              {d.key && canManage && categories.length > 1 && (
+                <button
+                  onClick={() => setMerging({ from: d.key, into: "", sub: d.key })}
+                  disabled={dirty}
+                  title={dirty ? "Save or undo the category changes first" : `Move ${d.key} under another category as a sub`}
+                  className="h-10 px-3 rounded-lg border-2 border-gray-200 text-[12px] font-bold text-gray-600 hover:border-coffee flex-shrink-0 disabled:opacity-40"
+                >
+                  ↳ Make sub
+                </button>
+              )}
             </div>
             {isOpen && (
               <CategorySubsPanel
@@ -1441,6 +1699,42 @@ function CategoriesTab({ categories, products, canManage, onChanged, flash, setE
             className="h-11 px-5 rounded-lg bg-white text-coffee-dark font-extrabold text-sm disabled:opacity-50">
             {saving ? "Saving…" : "Save categories"}
           </button>
+        </div>
+      )}
+
+      {/* Turn a whole category into a sub of another one */}
+      {merging && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => !mergeBusy && setMerging(null)}>
+          <div className="bg-white rounded-2xl w-full max-w-[480px] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-gray-900 mb-1">Make &ldquo;{merging.from}&rdquo; a sub</h3>
+            <p className="text-[13px] text-gray-500 mb-4">
+              All {countFor(merging.from)} products of {merging.from} move into the category you pick, under one sub.
+              The {merging.from} category is then removed.
+            </p>
+            <label className="block text-[12px] font-bold text-gray-500 mb-1">Move into category</label>
+            <select value={merging.into} onChange={(e) => setMerging((m) => ({ ...m, into: e.target.value }))}
+              className="w-full h-11 px-3 border-2 border-gray-200 rounded-lg text-sm font-semibold focus:border-coffee outline-none mb-3">
+              <option value="">Choose…</option>
+              {categories.filter((c) => c !== merging.from).map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <label className="block text-[12px] font-bold text-gray-500 mb-1">Sub name</label>
+            <input value={merging.sub} onChange={(e) => setMerging((m) => ({ ...m, sub: e.target.value }))}
+              className="w-full h-11 px-3 border-2 border-gray-200 rounded-lg text-sm font-semibold focus:border-coffee outline-none" />
+            {merging.into && (
+              <p className="mt-3 text-sm font-bold text-coffee-dark">
+                Result: {merging.into} › {merging.sub.trim() || merging.from}
+              </p>
+            )}
+            <p className="mt-2 text-[12px] text-amber-700">Products that already had a sub inside {merging.from} all go into this one sub.</p>
+            <div className="flex gap-2 mt-5">
+              <button onClick={() => setMerging(null)} disabled={mergeBusy}
+                className="flex-1 h-11 rounded-xl border-2 border-gray-200 font-bold text-gray-700">Cancel</button>
+              <button onClick={doMerge} disabled={mergeBusy || !merging.into}
+                className="flex-1 h-11 rounded-xl bg-coffee text-white font-extrabold disabled:opacity-40">
+                {mergeBusy ? "Moving…" : "Make sub"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

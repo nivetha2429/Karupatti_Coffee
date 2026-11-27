@@ -132,13 +132,68 @@ router.put(
   asyncHandler(async (req, res) => {
     const ids = (Array.isArray(req.body.productIds) ? req.body.productIds : []).filter((id) => mongoose.isValidObjectId(id));
     if (!ids.length) return res.status(400).json({ success: false, error: "No products chosen" });
-    const sub = clean(req.body.sub);
-    const r = await Product.updateMany({ _id: { $in: ids } }, { $set: { brand: sub } });
+    // sub null/undefined (with a category) = keep each product's sub as it is
+    const keepSub = req.body.sub === undefined || req.body.sub === null;
+    const sub = keepSub ? "" : clean(req.body.sub);
+    const set = keepSub ? {} : { brand: sub };
+    if (keepSub && !req.body.category) return res.status(400).json({ success: false, error: "Nothing to change" });
+    const { settings, cats, subs } = await load();
+    // Optional category: also moves the products into that category
+    let catName = null;
+    if (req.body.category) {
+      try { const t = typeOf(cats, clean(req.body.category)); set.type = t.type; catName = t.name; }
+      catch (err) { return fail(res, err); }
+    }
+    const r = await Product.updateMany({ _id: { $in: ids } }, { $set: set });
     if (sub) {
-      const settings = await Settings.getSettings();
-      await save(settings, { ...(settings.categorySubs || {}) }, sub);
+      if (catName) {
+        const list = subs[catName] || [];
+        if (!list.some((x) => same(x, sub))) subs[catName] = [...list, sub];
+      }
+      await save(settings, subs, sub);
     }
     res.json({ success: true, data: { updated: r.modifiedCount } });
+  })
+);
+
+// POST /api/products/category-subs/merge — { from, into, sub }
+// Turns a whole category into a sub of another one: its products move into
+// `into` with sub `sub` (default: the old category name), and `from` is removed.
+router.post(
+  "/merge",
+  verifyToken,
+  roleCheck("admin", "manager"),
+  asyncHandler(async (req, res) => {
+    const { settings, cats, subs } = await load();
+    let from, into;
+    try { from = typeOf(cats, clean(req.body.from)); into = typeOf(cats, clean(req.body.into)); }
+    catch (err) { return fail(res, err); }
+    if (from.type === into.type) return res.status(400).json({ success: false, error: "Pick a different category to move into" });
+    const sub = clean(req.body.sub) || from.name;
+
+    // 1. Products of `from` → `into`, all under the new sub
+    const moved = await Product.updateMany({ type: from.type }, { $set: { type: into.type, brand: sub } });
+
+    // 2. Drop `from` from the list: every category after it moves up one slot.
+    //    Ascending order is safe — the slot just below is always empty by then.
+    const ops = [];
+    for (let t = from.type + 1; t <= cats.length; t++) {
+      ops.push({ updateMany: { filter: { type: t }, update: { $set: { type: t - 1 } } } });
+    }
+    if (ops.length) await Product.bulkWrite(ops, { ordered: true });
+
+    settings.productCategories = cats.filter((_, i) => i !== from.type - 1);
+    const list = subs[into.name] || [];
+    if (!list.some((x) => same(x, sub))) subs[into.name] = [...list, sub];
+    delete subs[from.name];
+    await save(settings, subs, sub);
+
+    await logAudit({
+      action: "category-merge", entity: "Settings", user: req.user,
+      details: { from: from.name, into: into.name, sub, products: moved.modifiedCount },
+    }).catch(() => {});
+
+    res.json({ success: true, data: { moved: moved.modifiedCount, categories: settings.productCategories } });
   })
 );
 

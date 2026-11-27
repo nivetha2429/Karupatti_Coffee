@@ -143,7 +143,8 @@ export const productsAPI = {
     add: (category, name) => apiFetch("/api/products/category-subs", { method: "POST", body: JSON.stringify({ category, name }) }),
     rename: (category, from, to) => apiFetch("/api/products/category-subs/rename", { method: "PUT", body: JSON.stringify({ category, from, to }) }),
     remove: (category, name) => apiFetch("/api/products/category-subs", { method: "DELETE", body: JSON.stringify({ category, name }) }),
-    assign: (productIds, sub) => apiFetch("/api/products/category-subs/assign", { method: "PUT", body: JSON.stringify({ productIds, sub }) }),
+    merge: (from, into, sub) => apiFetch("/api/products/category-subs/merge", { method: "POST", body: JSON.stringify({ from, into, sub }) }),
+    assign: (productIds, sub, category) => apiFetch("/api/products/category-subs/assign", { method: "PUT", body: JSON.stringify({ productIds, sub: sub ?? null, ...(category ? { category } : {}) }) }),
   },
   /** Download every product as the sync-format Excel file (triggers a browser download). */
   downloadExcel: async () => {

@@ -48,6 +48,9 @@ async function deleteImageByUrl(url) {
   const id = imageIdFromUrl(url);
   if (!id) return;
   try {
+    // Copies of a product can share one photo — keep it while anything still uses it
+    const Product = require("../models/Product");
+    if (await Product.exists({ imageUrl: url })) return;
     await ProductImage.findByIdAndDelete(id);
   } catch (err) {
     console.warn("Image cleanup failed:", err.message);
